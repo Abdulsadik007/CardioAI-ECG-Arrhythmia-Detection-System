@@ -1,0 +1,10 @@
+version: '3.8'
+services:
+  cardioai:
+    build: ./ecg_classifier/ecg_classifier
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./ecg_classifier/ecg_classifier:/app:ro
+    environment:
+      - PORT=5000

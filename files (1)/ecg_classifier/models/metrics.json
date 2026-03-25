@@ -1,0 +1,6 @@
+{
+  "accuracy": 0.9888086972410013,
+  "f1_score": 0.9887628908705705,
+  "roc_auc": 0.9955820080841997,
+  "report": "              precision    recall  f1-score   support\n\n      Normal     0.9912    0.9954    0.9933     18118\n  Arrhythmia     0.9773    0.9573    0.9672      3774\n\n    accuracy                         0.9888     21892\n   macro avg     0.9842    0.9764    0.9802     21892\nweighted avg     0.9888    0.9888    0.9888     21892\n"
+}

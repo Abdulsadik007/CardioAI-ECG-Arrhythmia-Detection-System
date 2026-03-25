@@ -1,0 +1,1307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CardioAI — ECG Arrhythmia Detection System</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:ital,wght@0,400;0,700;1,400&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+
+<style>
+/* ─── DESIGN SYSTEM ──────────────────────────────────────── */
+:root {
+  --bg:         #080c14;
+  --surface:    #0d1421;
+  --surface2:   #121929;
+  --border:     #1a2a3a;
+  --border2:    #243444;
+  --normal:     #00e5b0;
+  --normal-dim: #00704d;
+  --alert:      #ff3a5c;
+  --alert-dim:  #7a1530;
+  --warn:       #ffb020;
+  --text:       #e0ecf8;
+  --muted:      #5a7a9a;
+  --grid:       rgba(0,180,120,0.07);
+  --font-mono:  'Space Mono', monospace;
+  --font-head:  'Syne', sans-serif;
+  --glow:       0 0 20px rgba(0,229,176,0.15);
+  --glow-alert: 0 0 20px rgba(255,58,92,0.15);
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html { scroll-behavior: smooth; }
+
+body {
+  font-family: var(--font-mono);
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+/* ─── ECG BACKGROUND PATTERN ─── */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background-image:
+    repeating-linear-gradient(0deg, var(--grid) 0, var(--grid) 1px, transparent 1px, transparent 40px),
+    repeating-linear-gradient(90deg, var(--grid) 0, var(--grid) 1px, transparent 1px, transparent 40px);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ─── HEADER ─── */
+header {
+  position: relative;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 32px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(8,12,20,0.95);
+  backdrop-filter: blur(12px);
+}
+
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.logo-pulse {
+  width: 36px; height: 36px;
+  position: relative;
+}
+.logo-pulse svg { width: 100%; height: 100%; }
+
+.logo-name {
+  font-family: var(--font-head);
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  background: linear-gradient(135deg, var(--normal), #00aaff);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.logo-tag {
+  font-size: 0.6rem;
+  color: var(--muted);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  margin-top: -4px;
+}
+
+.header-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+.status-dot {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: var(--normal);
+  box-shadow: 0 0 8px var(--normal);
+  animation: pulse-dot 2s ease-in-out infinite;
+}
+.status-dot.inactive { background: var(--muted); box-shadow: none; animation: none; }
+.status-dot.alert    { background: var(--alert); box-shadow: 0 0 8px var(--alert); }
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%       { opacity: 0.5; transform: scale(0.85); }
+}
+
+/* ─── MAIN LAYOUT ─── */
+main {
+  position: relative;
+  z-index: 5;
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 24px 32px;
+  display: grid;
+  grid-template-columns: 1fr 340px;
+  gap: 20px;
+}
+
+@media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+
+/* ─── CARDS ─── */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface2);
+}
+
+.card-title {
+  font-family: var(--font-head);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+}
+
+.card-body { padding: 20px; }
+
+/* ─── ECG MONITOR ─── */
+#ecg-monitor { grid-column: 1; }
+
+.ecg-viewport {
+  position: relative;
+  background: #060a10;
+  border-radius: 8px;
+  overflow: hidden;
+  height: 200px;
+  border: 1px solid var(--border);
+  margin-bottom: 16px;
+}
+
+#ecg-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.ecg-overlay-label {
+  position: absolute;
+  top: 10px; right: 14px;
+  font-size: 0.6rem;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  letter-spacing: 0.08em;
+}
+
+/* Real-time scrolling ECG line */
+#rt-ecg-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* ─── PREDICTION DISPLAY ─── */
+.prediction-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  transition: all 0.4s ease;
+  margin-bottom: 16px;
+}
+
+.prediction-banner.normal-state {
+  border-color: var(--normal-dim);
+  background: rgba(0,229,176,0.05);
+  box-shadow: var(--glow);
+}
+
+.prediction-banner.alert-state {
+  border-color: var(--alert-dim);
+  background: rgba(255,58,92,0.07);
+  box-shadow: var(--glow-alert);
+  animation: alert-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes alert-pulse {
+  0%, 100% { box-shadow: var(--glow-alert); }
+  50%       { box-shadow: 0 0 40px rgba(255,58,92,0.3); }
+}
+
+.pred-label {
+  font-family: var(--font-head);
+  font-size: 1.6rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.pred-label.normal   { color: var(--normal); }
+.pred-label.arrhythmia { color: var(--alert); }
+
+.pred-details { text-align: right; }
+.pred-confidence {
+  font-size: 0.95rem;
+  color: var(--text);
+  font-weight: 700;
+}
+.pred-risk {
+  font-size: 0.65rem;
+  color: var(--muted);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  margin-top: 2px;
+}
+
+/* ─── PROBABILITY BARS ─── */
+.prob-bars { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+
+.prob-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.prob-label {
+  font-size: 0.65rem;
+  color: var(--muted);
+  width: 82px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+.prob-track {
+  flex: 1;
+  height: 6px;
+  background: var(--surface2);
+  border-radius: 3px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.prob-fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.prob-fill.normal-fill    { background: linear-gradient(90deg, var(--normal-dim), var(--normal)); }
+.prob-fill.arrhythmia-fill{ background: linear-gradient(90deg, var(--alert-dim), var(--alert)); }
+
+.prob-pct {
+  font-size: 0.65rem;
+  color: var(--text);
+  width: 36px;
+  text-align: right;
+  font-family: var(--font-mono);
+}
+
+/* ─── CONTROLS ─── */
+.controls {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+
+.btn {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  padding: 9px 18px;
+  border-radius: 6px;
+  border: 1px solid;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-primary {
+  background: var(--normal);
+  border-color: var(--normal);
+  color: #000;
+}
+.btn-primary:hover { background: #00ffce; border-color: #00ffce; box-shadow: 0 0 16px rgba(0,229,176,0.4); }
+
+.btn-danger {
+  background: transparent;
+  border-color: var(--alert);
+  color: var(--alert);
+}
+.btn-danger:hover { background: rgba(255,58,92,0.1); box-shadow: 0 0 16px rgba(255,58,92,0.3); }
+
+.btn-secondary {
+  background: transparent;
+  border-color: var(--border2);
+  color: var(--muted);
+}
+.btn-secondary:hover { border-color: var(--text); color: var(--text); }
+
+.btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.btn:disabled:hover { box-shadow: none; }
+
+/* ─── STATIC ECG PLOT ─── */
+#static-plot-img {
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  display: none;
+  margin-top: 12px;
+}
+
+/* ─── SIDE PANEL ─── */
+.side-panel { display: flex; flex-direction: column; gap: 20px; }
+
+/* ─── VITAL STATS ─── */
+.stats-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.stat-box {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  text-align: center;
+}
+
+.stat-value {
+  font-family: var(--font-head);
+  font-size: 1.4rem;
+  font-weight: 800;
+  color: var(--normal);
+  line-height: 1;
+}
+.stat-value.warn-val { color: var(--warn); }
+.stat-value.alert-val { color: var(--alert); }
+
+.stat-label {
+  font-size: 0.58rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  margin-top: 4px;
+}
+
+/* ─── HISTORY LOG ─── */
+#history-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+#history-list::-webkit-scrollbar { width: 4px; }
+#history-list::-webkit-scrollbar-track { background: transparent; }
+#history-list::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+
+.history-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--surface2);
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  font-size: 0.62rem;
+  animation: slide-in 0.3s ease;
+}
+
+@keyframes slide-in {
+  from { opacity: 0; transform: translateX(-10px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+
+.history-dot {
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.history-dot.normal    { background: var(--normal); }
+.history-dot.arrhythmia { background: var(--alert); }
+
+.history-label { color: var(--text); font-weight: 700; }
+.history-conf  { color: var(--muted); margin-left: auto; }
+
+/* ─── MODEL INFO ─── */
+.model-layers { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.layer-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.6rem;
+  padding: 5px 8px;
+  background: var(--surface2);
+  border-radius: 4px;
+  border: 1px solid var(--border);
+}
+.layer-type {
+  background: var(--border2);
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-weight: 700;
+  color: var(--normal);
+  min-width: 42px;
+  text-align: center;
+  font-size: 0.55rem;
+  letter-spacing: 0.05em;
+}
+.layer-type.lstm-type  { color: #6ec6ff; }
+.layer-type.dense-type { color: var(--warn); }
+.layer-desc { color: var(--muted); font-size: 0.58rem; }
+
+/* ─── UPLOAD ZONE ─── */
+.upload-zone {
+  border: 1.5px dashed var(--border2);
+  border-radius: 8px;
+  padding: 24px;
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.upload-zone:hover, .upload-zone.drag-over {
+  border-color: var(--normal);
+  background: rgba(0,229,176,0.04);
+}
+.upload-icon { font-size: 1.8rem; margin-bottom: 8px; }
+.upload-text { font-size: 0.65rem; color: var(--muted); line-height: 1.5; }
+.upload-text strong { color: var(--normal); }
+#file-input { display: none; }
+
+/* ─── STREAMING CONTROLS ─── */
+.stream-controls {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.stream-type-selector {
+  display: flex;
+  gap: 6px;
+}
+
+.type-pill {
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  padding: 5px 10px;
+  border-radius: 20px;
+  border: 1px solid var(--border2);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: all 0.2s;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.type-pill.active     { border-color: var(--normal); color: var(--normal); background: rgba(0,229,176,0.08); }
+.type-pill.active.arr { border-color: var(--alert);  color: var(--alert);  background: rgba(255,58,92,0.08); }
+
+/* ─── SPEED CONTROL ─── */
+.speed-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+.speed-label { font-size: 0.6rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; min-width: 42px; }
+#speed-slider {
+  flex: 1;
+  -webkit-appearance: none;
+  height: 4px;
+  background: var(--border2);
+  border-radius: 2px;
+  outline: none;
+}
+#speed-slider::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 14px; height: 14px;
+  border-radius: 50%;
+  background: var(--normal);
+  cursor: pointer;
+  box-shadow: 0 0 8px rgba(0,229,176,0.5);
+}
+.speed-value { font-size: 0.6rem; color: var(--text); width: 36px; text-align: right; }
+
+/* ─── NOTIFICATION ─── */
+#notification {
+  position: fixed;
+  top: 80px; right: 24px;
+  z-index: 1000;
+  padding: 12px 20px;
+  border-radius: 8px;
+  font-size: 0.7rem;
+  font-family: var(--font-mono);
+  border: 1px solid;
+  opacity: 0;
+  transform: translateX(20px);
+  transition: all 0.3s ease;
+  pointer-events: none;
+  max-width: 300px;
+}
+#notification.show { opacity: 1; transform: translateX(0); }
+#notification.success { background: rgba(0,229,176,0.1); border-color: var(--normal); color: var(--normal); }
+#notification.error   { background: rgba(255,58,92,0.1);  border-color: var(--alert);  color: var(--alert);  }
+
+/* ─── SECTION HEADING ─── */
+.section-label {
+  font-size: 0.6rem;
+  text-transform: uppercase;
+  letter-spacing: 0.15em;
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+
+/* ─── SCROLLBAR ─── */
+* { scrollbar-width: thin; scrollbar-color: var(--border2) transparent; }
+
+/* ─── RESPONSIVE ─── */
+@media (max-width: 700px) {
+  main { padding: 12px; }
+  header { padding: 12px 16px; }
+  .controls { gap: 6px; }
+  .btn { padding: 7px 12px; font-size: 0.6rem; }
+}
+</style>
+</head>
+<body>
+
+<!-- ─── HEADER ─── -->
+<header>
+  <div class="logo">
+    <div class="logo-pulse">
+      <svg viewBox="0 0 36 36" fill="none">
+        <polyline points="2,18 8,18 11,8 14,28 17,14 20,22 23,18 34,18"
+          stroke="#00e5b0" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </div>
+    <div>
+      <div class="logo-name">CardioAI</div>
+      <div class="logo-tag">ECG Arrhythmia Detection</div>
+    </div>
+  </div>
+  <div class="header-status">
+    <div class="status-dot inactive" id="stream-status-dot"></div>
+    <span id="stream-status-text">STANDBY</span>
+    &nbsp;|&nbsp;
+    <span id="model-status-text" style="color:var(--warn)">MODEL LOADING…</span>
+  </div>
+</header>
+
+<!-- ─── NOTIFICATION ─── -->
+<div id="notification"></div>
+
+<!-- ─── MAIN ─── -->
+<main>
+
+  <!-- ── LEFT COLUMN ── -->
+  <div style="display:flex;flex-direction:column;gap:20px">
+
+    <!-- ECG MONITOR CARD -->
+    <div class="card" id="ecg-monitor">
+      <div class="card-header">
+        <span class="card-title">⚡ Live ECG Waveform Monitor</span>
+        <span id="window-counter" style="font-size:0.6rem;color:var(--muted)">WINDOW: —</span>
+      </div>
+      <div class="card-body">
+
+        <!-- Real-time ECG Viewport -->
+        <div class="ecg-viewport">
+          <canvas id="rt-ecg-canvas"></canvas>
+          <div class="ecg-overlay-label">360 Hz · Lead II · MIT-BIH</div>
+        </div>
+
+        <!-- Prediction Banner -->
+        <div class="prediction-banner" id="pred-banner">
+          <div>
+            <div class="pred-label" id="pred-label">AWAITING SIGNAL</div>
+            <div style="font-size:0.6rem;color:var(--muted);margin-top:2px" id="pred-timestamp">—</div>
+          </div>
+          <div class="pred-details">
+            <div class="pred-confidence" id="pred-confidence">—</div>
+            <div class="pred-risk" id="pred-risk">—</div>
+          </div>
+        </div>
+
+        <!-- Probability Bars -->
+        <div class="prob-bars">
+          <div class="prob-bar-row">
+            <div class="prob-label">Normal</div>
+            <div class="prob-track">
+              <div class="prob-fill normal-fill" id="bar-normal" style="width:0%"></div>
+            </div>
+            <div class="prob-pct" id="pct-normal">—</div>
+          </div>
+          <div class="prob-bar-row">
+            <div class="prob-label">Arrhythmia</div>
+            <div class="prob-track">
+              <div class="prob-fill arrhythmia-fill" id="bar-arrhythmia" style="width:0%"></div>
+            </div>
+            <div class="prob-pct" id="pct-arrhythmia">—</div>
+          </div>
+        </div>
+
+        <!-- Stream Type Selector -->
+        <div class="section-label">Signal Source</div>
+        <div class="stream-type-selector" style="margin-bottom:12px">
+          <button class="type-pill active" data-type="mixed" onclick="setStreamType(this,'mixed')">Mixed</button>
+          <button class="type-pill" data-type="normal" onclick="setStreamType(this,'normal')">Normal</button>
+          <button class="type-pill arr" data-type="arrhythmia" onclick="setStreamType(this,'arrhythmia')">Arrhythmia</button>
+        </div>
+
+        <!-- Speed Control -->
+        <div class="speed-row">
+          <div class="speed-label">Speed</div>
+          <input type="range" id="speed-slider" min="100" max="1500" value="600" step="100">
+          <div class="speed-value" id="speed-display">600ms</div>
+        </div>
+
+        <!-- Action Buttons -->
+        <div class="controls">
+          <button class="btn btn-primary" id="btn-start" onclick="startStreaming()">
+            ▶ START STREAM
+          </button>
+          <button class="btn btn-danger" id="btn-stop" onclick="stopStreaming()" disabled>
+            ◼ STOP
+          </button>
+          <button class="btn btn-secondary" onclick="fetchDemoECG('random')">
+            ↻ SINGLE ANALYSIS
+          </button>
+          <button class="btn btn-secondary" onclick="clearDisplay()">
+            ✕ CLEAR
+          </button>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- STATIC ANALYSIS CARD -->
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">📊 Signal Analysis View</span>
+        <button class="btn btn-secondary" style="font-size:0.55rem;padding:4px 10px"
+                onclick="fetchDemoECG('normal')">NORMAL DEMO</button>
+      </div>
+      <div class="card-body">
+        <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
+          <button class="btn btn-secondary" onclick="fetchDemoECG('normal')" style="font-size:0.6rem">Normal ECG</button>
+          <button class="btn btn-danger"    onclick="fetchDemoECG('arrhythmia')" style="font-size:0.6rem">Arrhythmia ECG</button>
+          <button class="btn btn-secondary" onclick="fetchDemoECG('random')" style="font-size:0.6rem">Random ECG</button>
+        </div>
+
+        <div id="analysis-result" style="display:none">
+          <img id="static-plot-img" src="" alt="ECG Plot" style="display:block">
+          <div id="analysis-text" style="font-size:0.65rem;color:var(--muted);margin-top:8px;line-height:1.6"></div>
+        </div>
+        <div id="analysis-placeholder" style="text-align:center;padding:30px 0;color:var(--muted);font-size:0.65rem">
+          Click a button above to generate and analyse an ECG signal
+        </div>
+
+        <!-- Upload Zone -->
+        <div style="margin-top:16px">
+          <div class="section-label">Upload ECG File</div>
+          <div class="upload-zone" id="upload-zone" onclick="document.getElementById('file-input').click()">
+            <div class="upload-icon">📂</div>
+            <div class="upload-text">
+              <strong>Click to upload</strong> or drag & drop<br>
+              Supports .csv or .npy · Max 16 MB<br>
+              <span style="font-size:0.55rem">CSV format: 187 values per row (MIT-BIH compatible)</span>
+            </div>
+            <input type="file" id="file-input" accept=".csv,.npy" onchange="handleUpload(event)">
+          </div>
+          <div id="upload-results" style="display:none;margin-top:12px"></div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ── RIGHT COLUMN ── -->
+  <div class="side-panel">
+
+    <!-- VITAL STATS -->
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">📡 Session Statistics</span>
+      </div>
+      <div class="card-body">
+        <div class="stats-grid">
+          <div class="stat-box">
+            <div class="stat-value" id="stat-total">0</div>
+            <div class="stat-label">Windows Analysed</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-value" id="stat-arr" style="color:var(--alert)">0</div>
+            <div class="stat-label">Arrhythmia Events</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-value" id="stat-rate">—</div>
+            <div class="stat-label">Arrhythmia Rate</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-value" id="stat-last">—</div>
+            <div class="stat-label">Last Prediction</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- DETECTION LOG -->
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">📋 Detection Log</span>
+        <button class="btn btn-secondary" onclick="clearLog()" style="font-size:0.55rem;padding:4px 8px">CLEAR</button>
+      </div>
+      <div class="card-body" style="padding:12px">
+        <ul id="history-list">
+          <li style="text-align:center;padding:20px 0;color:var(--muted);font-size:0.6rem">
+            No events yet. Start streaming to begin.
+          </li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- MODEL ARCHITECTURE -->
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">🧠 Model Architecture</span>
+      </div>
+      <div class="card-body">
+        <div style="font-size:0.62rem;color:var(--muted);margin-bottom:8px;line-height:1.5">
+          CNN + LSTM Hybrid · Binary Classification<br>
+          Input: 187 samples @ 360 Hz (~0.52s window)
+        </div>
+        <div class="model-layers" id="model-layers">
+          <div class="layer-chip"><span class="layer-type">Conv1D</span><span class="layer-desc">64 filters · QRS detection</span></div>
+          <div class="layer-chip"><span class="layer-type">Conv1D</span><span class="layer-desc">128 filters · Beat patterns</span></div>
+          <div class="layer-chip"><span class="layer-type">Conv1D</span><span class="layer-desc">256 filters · Abstract features</span></div>
+          <div class="layer-chip"><span class="layer-type lstm-type">LSTM</span><span class="layer-desc">128 units · Temporal learning</span></div>
+          <div class="layer-chip"><span class="layer-type lstm-type">LSTM</span><span class="layer-desc">64 units · Rhythm encoding</span></div>
+          <div class="layer-chip"><span class="layer-type dense-type">Dense</span><span class="layer-desc">2 classes · Softmax output</span></div>
+        </div>
+        <div id="model-metrics" style="margin-top:12px;font-size:0.62rem;color:var(--muted)">
+          <span id="model-status-info">Loading model info…</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- DATASET INFO -->
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">📚 Dataset Reference</span>
+      </div>
+      <div class="card-body">
+        <div style="font-size:0.62rem;line-height:1.8;color:var(--muted)">
+          <div><strong style="color:var(--text)">MIT-BIH Arrhythmia Database</strong></div>
+          <div>Sampling rate: <strong style="color:var(--normal)">360 Hz</strong></div>
+          <div>Window size: <strong style="color:var(--normal)">187 samples</strong></div>
+          <div>Lead: <strong style="color:var(--normal)">Modified Lead II</strong></div>
+          <div>Classes: Normal / SVEB / VEB / Fusion</div>
+          <div style="margin-top:6px;font-size:0.58rem">
+            Moody et al., PhysioNet · 1992<br>
+            48 half-hour ambulatory ECG recordings
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+</main>
+
+<!-- ─── JAVASCRIPT ─── -->
+<script>
+/* ════════════════════════════════════════════════════════════
+   ECG Real-Time Visualization Engine
+   ════════════════════════════════════════════════════════════ */
+
+const CANVAS_WIDTH  = 900;
+const CANVAS_HEIGHT = 200;
+const SCROLL_SPEED  = 2;     // px per frame
+const SIGNAL_COLOR  = '#00e5b0';
+const ALERT_COLOR   = '#ff3a5c';
+const GRID_COLOR    = 'rgba(0,180,120,0.08)';
+
+class ECGRenderer {
+  constructor(canvasId) {
+    this.canvas  = document.getElementById(canvasId);
+    this.ctx     = this.canvas.getContext('2d');
+    this.buffer  = [];       // rolling ECG data buffer
+    this.maxBuf  = 600;      // display ~600 points
+    this.isAlert = false;
+    this.animId  = null;
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+    this.startAnimation();
+  }
+
+  resize() {
+    const rect  = this.canvas.parentElement.getBoundingClientRect();
+    this.width  = rect.width  || CANVAS_WIDTH;
+    this.height = rect.height || CANVAS_HEIGHT;
+    this.canvas.width  = this.width;
+    this.canvas.height = this.height;
+  }
+
+  addPoints(points) {
+    this.buffer.push(...points);
+    if (this.buffer.length > this.maxBuf) {
+      this.buffer = this.buffer.slice(-this.maxBuf);
+    }
+  }
+
+  setAlert(isAlert) { this.isAlert = isAlert; }
+
+  clear() { this.buffer = []; }
+
+  drawGrid(ctx) {
+    ctx.strokeStyle = GRID_COLOR;
+    ctx.lineWidth   = 0.5;
+    const cellW = this.width  / 20;
+    const cellH = this.height / 6;
+    for (let x = 0; x <= this.width; x += cellW) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, this.height); ctx.stroke();
+    }
+    for (let y = 0; y <= this.height; y += cellH) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(this.width, y); ctx.stroke();
+    }
+  }
+
+  drawSignal(ctx) {
+    if (this.buffer.length < 2) return;
+
+    const lineColor  = this.isAlert ? ALERT_COLOR : SIGNAL_COLOR;
+    const glowColor  = this.isAlert ? 'rgba(255,58,92,0.3)' : 'rgba(0,229,176,0.25)';
+
+    // Normalize buffer
+    const minVal = Math.min(...this.buffer);
+    const maxVal = Math.max(...this.buffer);
+    const range  = (maxVal - minVal) || 1;
+    const pad    = 24;
+    const scaleY = v => pad + ((maxVal - v) / range) * (this.height - 2*pad);
+
+    const step = this.width / (this.maxBuf - 1);
+
+    // Glow layer
+    ctx.shadowColor = glowColor;
+    ctx.shadowBlur  = 8;
+    ctx.beginPath();
+    ctx.moveTo(0, scaleY(this.buffer[0]));
+    this.buffer.forEach((v, i) => {
+      ctx.lineTo(i * step, scaleY(v));
+    });
+    ctx.strokeStyle = lineColor;
+    ctx.lineWidth   = 1.8;
+    ctx.stroke();
+
+    // Solid line
+    ctx.shadowBlur  = 0;
+    ctx.beginPath();
+    ctx.moveTo(0, scaleY(this.buffer[0]));
+    this.buffer.forEach((v, i) => {
+      ctx.lineTo(i * step, scaleY(v));
+    });
+    ctx.strokeStyle = lineColor;
+    ctx.lineWidth   = 1.5;
+    ctx.stroke();
+
+    // Leading dot
+    const lastX = (this.buffer.length - 1) * step;
+    const lastY = scaleY(this.buffer[this.buffer.length - 1]);
+    ctx.beginPath();
+    ctx.arc(lastX, lastY, 3, 0, Math.PI * 2);
+    ctx.fillStyle   = lineColor;
+    ctx.shadowColor = lineColor;
+    ctx.shadowBlur  = 12;
+    ctx.fill();
+    ctx.shadowBlur  = 0;
+  }
+
+  render() {
+    const ctx = this.ctx;
+    ctx.clearRect(0, 0, this.width, this.height);
+    ctx.fillStyle = '#060a10';
+    ctx.fillRect(0, 0, this.width, this.height);
+    this.drawGrid(ctx);
+    this.drawSignal(ctx);
+  }
+
+  startAnimation() {
+    const loop = () => {
+      this.render();
+      this.animId = requestAnimationFrame(loop);
+    };
+    loop();
+  }
+
+  stop() {
+    if (this.animId) cancelAnimationFrame(this.animId);
+  }
+}
+
+/* ════════════════════════════════════════════════════════════
+   State & Globals
+   ════════════════════════════════════════════════════════════ */
+
+const renderer      = new ECGRenderer('rt-ecg-canvas');
+let   eventSource   = null;
+let   streamActive  = false;
+let   streamType    = 'mixed';
+
+const sessionStats  = { total: 0, arrhythmia: 0, lastLabel: '—' };
+
+/* ════════════════════════════════════════════════════════════
+   DOM Helpers
+   ════════════════════════════════════════════════════════════ */
+
+function showNotification(msg, type='success') {
+  const el = document.getElementById('notification');
+  el.textContent = msg;
+  el.className   = `show ${type}`;
+  setTimeout(() => el.className = '', 2800);
+}
+
+function updatePrediction(pred) {
+  const isArr      = pred.label === 'Arrhythmia';
+  const banner     = document.getElementById('pred-banner');
+  const labelEl    = document.getElementById('pred-label');
+  const confEl     = document.getElementById('pred-confidence');
+  const riskEl     = document.getElementById('pred-risk');
+  const tsEl       = document.getElementById('pred-timestamp');
+  
+  // Update banner style
+  banner.classList.toggle('alert-state',  isArr);
+  banner.classList.toggle('normal-state', !isArr);
+  
+  labelEl.textContent = pred.label;
+  labelEl.className   = `pred-label ${isArr ? 'arrhythmia' : 'normal'}`;
+  confEl.textContent  = `${(pred.confidence * 100).toFixed(1)}% confident`;
+  riskEl.textContent  = `RISK: ${pred.risk_level}`;
+  tsEl.textContent    = new Date().toLocaleTimeString();
+  
+  // Probability bars
+  const pn = (pred.probability_normal * 100).toFixed(1);
+  const pa = (pred.probability_arrhythmia * 100).toFixed(1);
+  document.getElementById('bar-normal').style.width       = pn + '%';
+  document.getElementById('bar-arrhythmia').style.width   = pa + '%';
+  document.getElementById('pct-normal').textContent       = pn + '%';
+  document.getElementById('pct-arrhythmia').textContent   = pa + '%';
+  
+  // Renderer alert mode
+  renderer.setAlert(isArr);
+  
+  // Stats
+  sessionStats.total++;
+  if (isArr) sessionStats.arrhythmia++;
+  sessionStats.lastLabel = pred.label;
+  updateStats();
+  
+  // Log entry
+  addHistoryItem(pred);
+  
+  // Stream status dot
+  const dot  = document.getElementById('stream-status-dot');
+  const text = document.getElementById('stream-status-text');
+  dot.className  = 'status-dot' + (isArr ? ' alert' : '');
+  text.textContent = isArr ? 'ARRHYTHMIA DETECTED' : 'NORMAL RHYTHM';
+  text.style.color = isArr ? 'var(--alert)' : 'var(--normal)';
+}
+
+function updateStats() {
+  document.getElementById('stat-total').textContent = sessionStats.total;
+  document.getElementById('stat-arr').textContent   = sessionStats.arrhythmia;
+  const rate = sessionStats.total > 0
+    ? ((sessionStats.arrhythmia / sessionStats.total) * 100).toFixed(0) + '%'
+    : '—';
+  document.getElementById('stat-rate').textContent = rate;
+  document.getElementById('stat-last').textContent = sessionStats.lastLabel === 'Arrhythmia' ? 'ARR' : 
+                                                      sessionStats.lastLabel === 'Normal' ? 'NRM' : '—';
+  const lastEl = document.getElementById('stat-last');
+  lastEl.className = 'stat-value' + (sessionStats.lastLabel === 'Arrhythmia' ? ' alert-val' : '');
+}
+
+function addHistoryItem(pred) {
+  const list = document.getElementById('history-list');
+  const isArr = pred.label === 'Arrhythmia';
+  
+  // Remove placeholder
+  const placeholder = list.querySelector('li:not(.history-item)');
+  if (placeholder) placeholder.remove();
+  
+  const li = document.createElement('li');
+  li.className = 'history-item';
+  li.innerHTML = `
+    <div class="history-dot ${isArr ? 'arrhythmia' : 'normal'}"></div>
+    <div class="history-label" style="color:${isArr ? 'var(--alert)' : 'var(--normal)'}">${pred.label}</div>
+    <div style="font-size:0.58rem;color:var(--muted)">${pred.risk_level} Risk</div>
+    <div class="history-conf">${(pred.confidence*100).toFixed(0)}%</div>
+  `;
+  
+  list.insertBefore(li, list.firstChild);
+  
+  // Keep max 50 entries
+  while (list.children.length > 50) list.removeChild(list.lastChild);
+}
+
+function clearLog() {
+  const list = document.getElementById('history-list');
+  list.innerHTML = `<li style="text-align:center;padding:20px 0;color:var(--muted);font-size:0.6rem">Log cleared.</li>`;
+}
+
+function clearDisplay() {
+  stopStreaming();
+  renderer.clear();
+  document.getElementById('pred-label').textContent = 'AWAITING SIGNAL';
+  document.getElementById('pred-label').className   = 'pred-label';
+  document.getElementById('pred-banner').className  = 'prediction-banner';
+  document.getElementById('pred-confidence').textContent = '—';
+  document.getElementById('pred-risk').textContent       = '—';
+  document.getElementById('bar-normal').style.width      = '0%';
+  document.getElementById('bar-arrhythmia').style.width  = '0%';
+  document.getElementById('pct-normal').textContent      = '—';
+  document.getElementById('pct-arrhythmia').textContent  = '—';
+  document.getElementById('window-counter').textContent  = 'WINDOW: —';
+  document.getElementById('stream-status-dot').className = 'status-dot inactive';
+  document.getElementById('stream-status-text').textContent = 'STANDBY';
+  document.getElementById('stream-status-text').style.color = '';
+  renderer.setAlert(false);
+  showNotification('Display cleared', 'success');
+}
+
+/* ════════════════════════════════════════════════════════════
+   Streaming Logic (Server-Sent Events)
+   ════════════════════════════════════════════════════════════ */
+
+function setStreamType(el, type) {
+  streamType = type;
+  document.querySelectorAll('.type-pill').forEach(p => p.classList.remove('active'));
+  el.classList.add('active');
+}
+
+function startStreaming() {
+  if (streamActive) return;
+  
+  const speed = document.getElementById('speed-slider').value;
+  const url   = `/stream?type=${streamType}&speed=${speed}`;
+  
+  renderer.clear();
+  eventSource  = new EventSource(url);
+  streamActive = true;
+  
+  document.getElementById('btn-start').disabled = true;
+  document.getElementById('btn-stop').disabled  = false;
+  document.getElementById('stream-status-dot').className = 'status-dot';
+  document.getElementById('stream-status-text').textContent = 'STREAMING';
+  
+  showNotification('Stream started — ' + streamType, 'success');
+  
+  eventSource.onmessage = (e) => {
+    const data = JSON.parse(e.data);
+    
+    if (data.type === 'chunk') {
+      renderer.addPoints(data.chunk);
+    }
+    else if (data.type === 'prediction') {
+      document.getElementById('window-counter').textContent =
+        `WINDOW: ${data.window_idx + 1}`;
+      updatePrediction(data.prediction);
+    }
+    else if (data.type === 'done') {
+      stopStreaming();
+      showNotification('Stream complete', 'success');
+    }
+  };
+  
+  eventSource.onerror = () => {
+    stopStreaming();
+    showNotification('Stream error — check server', 'error');
+  };
+}
+
+function stopStreaming() {
+  if (eventSource) { eventSource.close(); eventSource = null; }
+  streamActive = false;
+  document.getElementById('btn-start').disabled = false;
+  document.getElementById('btn-stop').disabled  = true;
+  document.getElementById('stream-status-dot').className = 'status-dot inactive';
+  if (document.getElementById('stream-status-text').textContent === 'STREAMING') {
+    document.getElementById('stream-status-text').textContent = 'STOPPED';
+    document.getElementById('stream-status-text').style.color = '';
+  }
+}
+
+/* ════════════════════════════════════════════════════════════
+   Single ECG Analysis (REST API)
+   ════════════════════════════════════════════════════════════ */
+
+async function fetchDemoECG(type) {
+  const resultDiv  = document.getElementById('analysis-result');
+  const placeholder = document.getElementById('analysis-placeholder');
+  
+  placeholder.innerHTML = '<span style="color:var(--warn)">Analysing signal…</span>';
+  resultDiv.style.display = 'none';
+  
+  try {
+    const resp   = await fetch(`/demo_ecg?type=${type}`);
+    const data   = await resp.json();
+    
+    // Update live renderer with this signal too
+    renderer.clear();
+    renderer.addPoints(data.signal);
+    renderer.setAlert(data.prediction.label === 'Arrhythmia');
+    updatePrediction(data.prediction);
+    
+    // Show static plot
+    document.getElementById('static-plot-img').src = `data:image/png;base64,${data.plot}`;
+    document.getElementById('static-plot-img').style.display = 'block';
+    
+    const pred = data.prediction;
+    document.getElementById('analysis-text').innerHTML = `
+      <strong style="color:${pred.label==='Arrhythmia'?'var(--alert)':'var(--normal)'}">
+        ${pred.label}
+      </strong> detected with
+      <strong>${(pred.confidence*100).toFixed(1)}%</strong> confidence.
+      Risk level: <strong>${pred.risk_level}</strong>.
+      P(Normal) = ${(pred.probability_normal*100).toFixed(1)}% |
+      P(Arrhythmia) = ${(pred.probability_arrhythmia*100).toFixed(1)}%
+    `;
+    
+    resultDiv.style.display   = 'block';
+    placeholder.style.display = 'none';
+    
+  } catch(err) {
+    placeholder.innerHTML = `<span style="color:var(--alert)">Error: ${err.message}</span>`;
+    showNotification('Failed to fetch ECG data', 'error');
+  }
+}
+
+/* ════════════════════════════════════════════════════════════
+   File Upload
+   ════════════════════════════════════════════════════════════ */
+
+const uploadZone = document.getElementById('upload-zone');
+uploadZone.addEventListener('dragover',  e => { e.preventDefault(); uploadZone.classList.add('drag-over'); });
+uploadZone.addEventListener('dragleave', () => uploadZone.classList.remove('drag-over'));
+uploadZone.addEventListener('drop', e => {
+  e.preventDefault();
+  uploadZone.classList.remove('drag-over');
+  const file = e.dataTransfer.files[0];
+  if (file) processFile(file);
+});
+
+function handleUpload(event) {
+  const file = event.target.files[0];
+  if (file) processFile(file);
+}
+
+async function processFile(file) {
+  const resultsDiv = document.getElementById('upload-results');
+  resultsDiv.style.display = 'block';
+  resultsDiv.innerHTML = `<div style="font-size:0.65rem;color:var(--warn)">Uploading and analysing ${file.name}…</div>`;
+  
+  const formData = new FormData();
+  formData.append('file', file);
+  
+  try {
+    const resp = await fetch('/upload', { method: 'POST', body: formData });
+    const data = await resp.json();
+    
+    if (data.error) throw new Error(data.error);
+    
+    const isHighRisk = data.arrhythmia_ratio > 0.3;
+    resultsDiv.innerHTML = `
+      <div style="padding:12px;background:var(--surface2);border-radius:8px;border:1px solid var(--border)">
+        <div style="font-size:0.7rem;font-family:var(--font-head);font-weight:700;margin-bottom:8px;color:${isHighRisk?'var(--alert)':'var(--normal)'}">
+          ${file.name} — Analysis Complete
+        </div>
+        <div style="font-size:0.62rem;color:var(--muted);line-height:1.8">
+          Windows analysed: <strong style="color:var(--text)">${data.n_windows}</strong><br>
+          Arrhythmia events: <strong style="color:var(--alert)">${data.n_arrhythmia}</strong><br>
+          Arrhythmia ratio: <strong style="color:${isHighRisk?'var(--alert)':'var(--normal)'}">${(data.arrhythmia_ratio*100).toFixed(1)}%</strong>
+        </div>
+        ${data.plot ? `<img src="data:image/png;base64,${data.plot}" style="width:100%;margin-top:10px;border-radius:6px;border:1px solid var(--border)">` : ''}
+      </div>
+    `;
+    showNotification(`Analysed ${data.n_windows} windows`, 'success');
+  } catch(err) {
+    resultsDiv.innerHTML = `<div style="font-size:0.65rem;color:var(--alert)">Error: ${err.message}</div>`;
+    showNotification('Upload failed', 'error');
+  }
+}
+
+/* ════════════════════════════════════════════════════════════
+   Model Info Loading
+   ════════════════════════════════════════════════════════════ */
+
+async function loadModelInfo() {
+  try {
+    const resp = await fetch('/model_info');
+    const data = await resp.json();
+    
+    const statusEl = document.getElementById('model-status-text');
+    const infoEl   = document.getElementById('model-status-info');
+    
+    if (data.model_loaded) {
+      statusEl.textContent  = 'MODEL READY';
+      statusEl.style.color  = 'var(--normal)';
+    } else {
+      statusEl.textContent  = 'DEMO MODE';
+      statusEl.style.color  = 'var(--warn)';
+    }
+    
+    if (data.performance) {
+      const m = data.performance;
+      infoEl.innerHTML = `
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px">
+          <div>Accuracy: <strong style="color:var(--normal)">${m.accuracy ? (m.accuracy*100).toFixed(1)+'%' : 'N/A'}</strong></div>
+          <div>F1: <strong style="color:var(--normal)">${m.f1_score ? (m.f1_score*100).toFixed(1)+'%' : 'N/A'}</strong></div>
+          <div>AUC: <strong style="color:var(--normal)">${m.roc_auc ? m.roc_auc.toFixed(3) : 'N/A'}</strong></div>
+        </div>
+      `;
+    } else {
+      infoEl.innerHTML = `<span style="color:var(--muted)">Train model to see metrics</span>`;
+    }
+  } catch(err) {
+    document.getElementById('model-status-text').textContent = 'SERVER OFFLINE';
+    document.getElementById('model-status-text').style.color = 'var(--alert)';
+  }
+}
+
+/* ════════════════════════════════════════════════════════════
+   Speed Slider
+   ════════════════════════════════════════════════════════════ */
+
+document.getElementById('speed-slider').addEventListener('input', function() {
+  document.getElementById('speed-display').textContent = this.value + 'ms';
+});
+
+/* ════════════════════════════════════════════════════════════
+   Init
+   ════════════════════════════════════════════════════════════ */
+
+window.addEventListener('load', () => {
+  loadModelInfo();
+  
+  // Animate idle ECG (flat line with occasional blip)
+  setInterval(() => {
+    if (!streamActive && renderer.buffer.length < 20) {
+      const noise = Array.from({length: 10}, () => (Math.random() - 0.5) * 0.02);
+      renderer.addPoints(noise);
+    }
+  }, 100);
+  
+  // Retry model status
+  setTimeout(loadModelInfo, 3000);
+  setTimeout(loadModelInfo, 8000);
+});
+</script>
+
+</body>
+</html>
